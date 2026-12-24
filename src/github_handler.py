@@ -1,13 +1,23 @@
-from github import Github
+from github import Github, GithubException, GithubObject
 import git
 import os
 from config import Config, GITHUB_TOKEN, GITHUB_REPO
 
 class GitHubHandler:
-    def __init__(self):
+    def __init__(self, repo_name=None, load_repo=True):
         self.github = Github(GITHUB_TOKEN)
-        self.repo = self.github.get_repo(GITHUB_REPO)
+        self.repo = None
+        if load_repo:
+            target_repo = repo_name or Config.GITHUB_REPO or GITHUB_REPO
+            if target_repo:
+                self.repo = self.github.get_repo(target_repo)
         self.local_repo = None
+
+    def _require_repo(self):
+        """Ensure a target repository has been loaded before repo operations."""
+        if self.repo is None:
+            raise ValueError("No GitHub repository selected. Call set_repository() first.")
+        return self.repo
 
     def set_repository(self, repo_name):
         """Set the repository to work with."""
@@ -39,10 +49,18 @@ class GitHubHandler:
             raise Exception(f"Failed to clone repository: {str(e)}")
 
     def create_branch(self, branch_name):
-        """Create a new branch from main."""
-        main_branch = self.repo.default_branch
-        ref = self.repo.get_git_ref(f"heads/{main_branch}")
-        self.repo.create_git_ref(f"refs/heads/{branch_name}", ref.object.sha)
+        """Create a new branch from the default branch, or reuse it if it exists."""
+        repo = self._require_repo()
+        main_branch = repo.default_branch
+        ref = repo.get_git_ref(f"heads/{main_branch}")
+        try:
+            repo.create_git_ref(f"refs/heads/{branch_name}", ref.object.sha)
+        except GithubException as e:
+            if e.status == 422:
+                # Branch already exists (e.g., on retry); reuse it.
+                repo.get_git_ref(f"heads/{branch_name}")
+            else:
+                raise
         return branch_name
 
     def apply_changes(self, file_path, changes):
@@ -58,11 +76,12 @@ class GitHubHandler:
     def commit_changes(self, branch_name, file_path, content, commit_message):
         """Commit changes to a file in the specified branch."""
         try:
+            repo = self._require_repo()
             # Get the current content of the file
-            file = self.repo.get_contents(file_path, ref=branch_name)
+            file = repo.get_contents(file_path, ref=branch_name)
 
             # Update the file
-            self.repo.update_file(
+            repo.update_file(
                 path=file_path,
                 message=commit_message,
                 content=content,
@@ -85,11 +104,12 @@ class GitHubHandler:
     def create_pull_request(self, branch_name, title, description):
         """Create a pull request from the specified branch."""
         try:
-            pr = self.repo.create_pull(
+            repo = self._require_repo()
+            pr = repo.create_pull(
                 title=title,
                 body=description,
                 head=branch_name,
-                base=self.repo.default_branch
+                base=repo.default_branch
             )
             return pr.html_url
         except Exception as e:
@@ -99,7 +119,9 @@ class GitHubHandler:
     def get_file_content(self, file_path, branch=None):
         """Get the content of a file from the repository."""
         try:
-            contents = self.repo.get_contents(file_path, ref=branch)
+            repo = self._require_repo()
+            ref = branch if branch is not None else GithubObject.NotSet
+            contents = repo.get_contents(file_path, ref=ref)
             return contents.decoded_content.decode('utf-8')
         except Exception as e:
             print(f"Error getting file content: {str(e)}")

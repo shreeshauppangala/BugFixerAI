@@ -22,7 +22,9 @@ An AI-powered system that automatically fixes code issues based on Jira tickets,
    JIRA_URL=your_jira_url
    JIRA_USERNAME=your_username
    JIRA_API_TOKEN=your_api_token
+   JIRA_PROJECT=your_project_key
    GITHUB_TOKEN=your_github_token
+   GITHUB_REPO=your-org/your-repo
    GEMINI_API_KEY=your_gemini_api_key
    GEMINI_MODEL=gemini-3.8-flash
    SMTP_SERVER=your_smtp_server

@@ -1,7 +1,7 @@
 import streamlit as st
 from github_handler import GitHubHandler
 from jira_handler import JiraHandler
-import os
+from main import BugFixerAI
 from dotenv import load_dotenv
 
 def init_session_state():
@@ -16,7 +16,7 @@ def select_repository():
     st.header("Select Repository")
 
     try:
-        github = GitHubHandler()
+        github = GitHubHandler(load_repo=False)
         repositories = github.get_user_repositories()
 
         if repositories:
@@ -100,9 +100,20 @@ def main():
             st.metric("Selected Jira Account", selected_jira_account)
 
         if st.button("Start BugFixerAI"):
-            st.info("Starting BugFixerAI with the selected configuration...")
-            # Here you would start the main BugFixerAI process
-            # with the selected repository and Jira account
+            try:
+                with st.spinner("Running BugFixerAI on pending Jira issues..."):
+                    bug_fixer = BugFixerAI(repo_name=selected_repo)
+                    results = bug_fixer.process_pending_issues()
+                if not results:
+                    st.info("No pending 'auto-fix' Jira issues found.")
+                else:
+                    for item in results:
+                        if item['status'] == 'success':
+                            st.success(f"Fixed {item['issue_key']}: {item['pr_url']}")
+                        else:
+                            st.error(f"Failed to fix {item['issue_key']}.")
+            except Exception as e:
+                st.error(f"Failed to run BugFixerAI: {str(e)}")
 
 if __name__ == "__main__":
     main()

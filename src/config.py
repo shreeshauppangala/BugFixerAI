@@ -9,6 +9,7 @@ load_dotenv()
 JIRA_URL = os.getenv('JIRA_URL')
 JIRA_USERNAME = os.getenv('JIRA_USERNAME')
 JIRA_API_TOKEN = os.getenv('JIRA_API_TOKEN')
+JIRA_PROJECT = os.getenv('JIRA_PROJECT')
 
 # GitHub configuration
 GITHUB_TOKEN = os.getenv('GITHUB_TOKEN')
@@ -34,6 +35,7 @@ class Config:
     JIRA_URL = JIRA_URL
     JIRA_USERNAME = JIRA_USERNAME
     JIRA_API_TOKEN = JIRA_API_TOKEN
+    JIRA_PROJECT = JIRA_PROJECT
 
     # GitHub Configuration
     GITHUB_TOKEN = GITHUB_TOKEN
@@ -88,6 +90,8 @@ class Config:
             errors.append("JIRA_USERNAME is not set in .env file")
         if not cls.JIRA_API_TOKEN:
             errors.append("JIRA_API_TOKEN is not set in .env file")
+        if not cls.JIRA_PROJECT:
+            errors.append("JIRA_PROJECT is not set in .env file")
 
         # Validate GitHub configuration
         if not cls.GITHUB_TOKEN:
@@ -100,10 +104,12 @@ class Config:
             errors.append("GEMINI_API_KEY is not set in .env file")
 
         # Validate Email configuration
-        try:
-            cls.SMTP_SERVER = cls._validate_url(cls.SMTP_SERVER, "SMTP_SERVER")
-        except ValueError as e:
-            errors.append(str(e))
+        if not cls.SMTP_SERVER or not cls.SMTP_SERVER.strip():
+            errors.append("SMTP_SERVER is not set in .env file")
+        elif '://' in cls.SMTP_SERVER:
+            errors.append("SMTP_SERVER must be a hostname (e.g. smtp.gmail.com), not a URL")
+        else:
+            cls.SMTP_SERVER = cls.SMTP_SERVER.strip()
 
         if not cls.SMTP_USERNAME:
             errors.append("SMTP_USERNAME is not set in .env file")

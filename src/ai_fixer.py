@@ -1,3 +1,4 @@
+import re
 from google import genai
 from google.genai import types
 from config import GEMINI_API_KEY, GEMINI_MODEL
@@ -6,6 +7,18 @@ class AIFixer:
     def __init__(self):
         self.client = genai.Client(api_key=GEMINI_API_KEY)
         self.model = GEMINI_MODEL
+
+    @staticmethod
+    def _extract_code(response_text):
+        """Extract raw code if the model wraps it in a markdown code block."""
+        text = (response_text or '').strip()
+        fenced = re.fullmatch(r'```[^\n]*\n(.*?)\n?```', text, re.DOTALL)
+        if fenced:
+            return fenced.group(1)
+        blocks = re.findall(r'```[^\n]*\n(.*?)\n?```', text, re.DOTALL)
+        if len(blocks) == 1:
+            return blocks[0]
+        return text
 
     def _generate(self, system_instruction, prompt):
         """Send a prompt to Gemini with a system instruction and return text."""
@@ -37,7 +50,7 @@ class AIFixer:
         )
 
     def generate_code_fix(self, code_snippet, issue_description):
-        """Generate code fixes based on the issue description and current code."""
+        """Generate updated file contents fixing the issue (code only, no prose)."""
         prompt = f"""
         Fix the following code based on the issue description:
 
@@ -46,13 +59,15 @@ class AIFixer:
         Current code:
         {code_snippet}
 
-        Please provide the fixed code with explanations of the changes.
+        Return ONLY the complete updated file contents, with no explanations,
+        commentary, or text outside the code.
         """
 
-        return self._generate(
-            "You are an expert software developer who fixes code issues.",
+        raw = self._generate(
+            "You are an expert software developer. Output only the complete fixed source code without prose or explanations.",
             prompt,
         )
+        return self._extract_code(raw)
 
     def validate_solution(self, code_snippet, issue_description):
         """Validate if the proposed solution addresses the issue."""
