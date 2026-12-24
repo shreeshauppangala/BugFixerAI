@@ -73,21 +73,67 @@ class GitHubHandler:
         except Exception as e:
             raise Exception(f"Failed to apply changes: {str(e)}")
 
+    def list_files(self, max_files=500):
+        """Return a list of non-ignored repository file paths on the default branch."""
+        repo = self._require_repo()
+        try:
+            ref = repo.get_git_ref(f"heads/{repo.default_branch}")
+            tree = repo.get_git_tree(ref.object.sha, recursive=True)
+        except GithubException as e:
+            if e.status in (404, 409):
+                # Empty repository or missing default branch
+                return []
+            raise
+
+        ignored_dirs = (
+            '.git/', 'node_modules/', 'venv/', '.venv/', '__pycache__/',
+            'dist/', 'build/', '.next/', '.cache/',
+        )
+        ignored_exts = (
+            '.png', '.jpg', '.jpeg', '.gif', '.ico', '.svg', '.webp',
+            '.pdf', '.zip', '.tar', '.gz', '.woff', '.woff2', '.ttf',
+            '.eot', '.mp4', '.mp3', '.pyc', '.so', '.dylib', '.dll', '.lock',
+        )
+        files = []
+        for item in tree.tree:
+            if item.type != 'blob':
+                continue
+            path = item.path
+            if path.startswith(ignored_dirs) or any(f'/{d}' in f'/{path}' for d in ignored_dirs):
+                continue
+            if path.lower().endswith(ignored_exts):
+                continue
+            files.append(path)
+            if len(files) >= max_files:
+                break
+        return files
+
     def commit_changes(self, branch_name, file_path, content, commit_message):
-        """Commit changes to a file in the specified branch."""
+        """Create or update a file in the specified branch."""
         try:
             repo = self._require_repo()
-            # Get the current content of the file
-            file = repo.get_contents(file_path, ref=branch_name)
+            if file_path.startswith('/') or '..' in file_path.split('/'):
+                raise ValueError(f"Unsafe file path: {file_path}")
 
-            # Update the file
-            repo.update_file(
-                path=file_path,
-                message=commit_message,
-                content=content,
-                sha=file.sha,
-                branch=branch_name
-            )
+            try:
+                file = repo.get_contents(file_path, ref=branch_name)
+                repo.update_file(
+                    path=file_path,
+                    message=commit_message,
+                    content=content,
+                    sha=file.sha,
+                    branch=branch_name
+                )
+            except GithubException as e:
+                if e.status == 404:
+                    repo.create_file(
+                        path=file_path,
+                        message=commit_message,
+                        content=content,
+                        branch=branch_name
+                    )
+                else:
+                    raise
             return True
         except Exception as e:
             print(f"Error committing changes: {str(e)}")

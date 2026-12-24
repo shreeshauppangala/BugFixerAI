@@ -103,15 +103,17 @@ def main():
             try:
                 with st.spinner("Running BugFixerAI on pending Jira issues..."):
                     bug_fixer = BugFixerAI(repo_name=selected_repo)
-                    results = bug_fixer.process_pending_issues()
+                    results = bug_fixer.process_pending_issues(retry_delay=5)
                 if not results:
-                    st.info("No pending 'auto-fix' Jira issues found.")
+                    st.info("No pending 'To Do' Jira issues found.")
                 else:
                     for item in results:
                         if item['status'] == 'success':
-                            st.success(f"Fixed {item['issue_key']}: {item['pr_url']}")
+                            st.success(f"Done {item['issue_key']} (`{item['file_path']}`): {item['pr_url']}")
+                        elif item['status'] == 'skipped':
+                            st.warning(f"Skipped {item['issue_key']}: {item['reason']}")
                         else:
-                            st.error(f"Failed to fix {item['issue_key']}.")
+                            st.error(f"Failed {item['issue_key']}: {item['reason']}")
             except Exception as e:
                 st.error(f"Failed to run BugFixerAI: {str(e)}")
 

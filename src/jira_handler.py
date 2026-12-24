@@ -42,19 +42,21 @@ class JiraHandler:
         return self.jira.search_issues(jql_query)
 
     def get_new_issues(self):
-        """Fetch new issues that need to be processed."""
+        """Fetch all 'To Do' issues in the project regardless of type or label."""
         if not JIRA_PROJECT:
             raise ValueError("JIRA_PROJECT is not set in .env file")
-        jql_query = f'project = "{JIRA_PROJECT}" AND status = "To Do" AND labels = "auto-fix"'
+        jql_query = f'project = "{JIRA_PROJECT}" AND status = "To Do"'
         return self._run_jql(jql_query)
 
     def get_issue_details(self, issue_key):
         """Get detailed information about a specific issue."""
-        issue = self.jira.issue(issue_key, fields='description,summary,labels')
+        issue = self.jira.issue(issue_key, fields='description,summary,labels,issuetype')
         description = issue.fields.description or ''
         labels = list(issue.fields.labels or [])
+        issue_type = issue.fields.issuetype.name if getattr(issue.fields, 'issuetype', None) else 'Issue'
         return {
             'key': issue.key,
+            'type': issue_type,
             'summary': issue.fields.summary,
             'description': description,
             'labels': labels,

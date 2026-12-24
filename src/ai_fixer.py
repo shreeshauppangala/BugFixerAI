@@ -1,3 +1,4 @@
+import json
 import re
 from google import genai
 from google.genai import types
@@ -20,16 +21,69 @@ class AIFixer:
             return blocks[0]
         return text
 
-    def _generate(self, system_instruction, prompt):
+    def _generate(self, system_instruction, prompt, response_mime_type=None):
         """Send a prompt to Gemini with a system instruction and return text."""
+        cfg_kwargs = {"system_instruction": system_instruction}
+        if response_mime_type:
+            cfg_kwargs["response_mime_type"] = response_mime_type
         response = self.client.models.generate_content(
             model=self.model,
             contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-            ),
+            config=types.GenerateContentConfig(**cfg_kwargs),
         )
         return response.text
+
+    def identify_target_file(self, issue_summary, issue_description, issue_type, file_tree):
+        """Automatically pick the file to modify/create (or skip) for a Jira ticket."""
+        files_block = "\n".join(file_tree) if file_tree else "(repository is currently empty)"
+        prompt = f"""
+        Given this Jira ticket and the repository file list, decide the single best action.
+
+        Ticket Type: {issue_type}
+        Summary: {issue_summary}
+        Description:
+        {issue_description or "(no description provided)"}
+
+        Repository files:
+        {files_block}
+
+        Return a JSON object with exactly these keys:
+        - "action": one of "modify", "create", or "skip"
+          * "modify": the ticket clearly maps to an existing file in the repository list
+          * "create": the ticket asks to add a new file/feature/task/test that does not exist yet
+          * "skip": the ticket is non-code (e.g. Jira onboarding checklist, meeting, admin task)
+                    OR is far too vague to safely make a real code change
+        - "file_path": relative POSIX path (e.g. "src/app.py"), or null if action is "skip"
+        - "reason": concise one-sentence explanation of the decision
+        """
+
+        raw = self._generate(
+            "You are a senior software engineer triaging Jira tickets against a GitHub repository. Always respond with valid JSON only.",
+            prompt,
+            response_mime_type="application/json",
+        )
+        cleaned = self._extract_code(raw)
+        try:
+            data = json.loads(cleaned)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"AI returned invalid JSON during file discovery: {e}")
+
+        action = str(data.get("action", "skip")).strip().lower()
+        if action not in ("modify", "create", "skip"):
+            action = "skip"
+        file_path = data.get("file_path")
+        if isinstance(file_path, str):
+            file_path = file_path.strip().lstrip('./') or None
+        else:
+            file_path = None
+        if action != "skip" and not file_path:
+            action = "skip"
+
+        return {
+            "action": action,
+            "file_path": file_path,
+            "reason": str(data.get("reason") or "").strip(),
+        }
 
     def analyze_issue(self, issue_description):
         """Analyze the issue description and generate a solution."""
@@ -49,12 +103,22 @@ class AIFixer:
             prompt,
         )
 
-    def generate_code_fix(self, code_snippet, issue_description):
-        """Generate updated file contents fixing the issue (code only, no prose)."""
-        prompt = f"""
-        Fix the following code based on the issue description:
+    def generate_code_fix(self, code_snippet, issue_description, file_path=None):
+        """Generate updated or new file contents addressing the issue (code only, no prose)."""
+        if code_snippet is None:
+            prompt = f"""
+        Create the new file `{file_path or 'target file'}` to implement the following Jira ticket:
 
-        Issue: {issue_description}
+        Ticket: {issue_description}
+
+        Return ONLY the complete file contents, with no explanations,
+        commentary, or text outside the code.
+        """
+        else:
+            prompt = f"""
+        Update the following file `{file_path or 'target file'}` to address the Jira ticket:
+
+        Ticket: {issue_description}
 
         Current code:
         {code_snippet}
@@ -64,7 +128,7 @@ class AIFixer:
         """
 
         raw = self._generate(
-            "You are an expert software developer. Output only the complete fixed source code without prose or explanations.",
+            "You are an expert software developer. Output only the complete source code without prose or explanations.",
             prompt,
         )
         return self._extract_code(raw)

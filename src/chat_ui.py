@@ -88,7 +88,7 @@ def display_current_configuration():
             "📋 Current Configuration:\n\n"
             f"Repository: {st.session_state.selected_repo}\n"
             f"Jira Account: {st.session_state.selected_jira_account}\n\n"
-            "You're all set! Type **start** to process pending 'auto-fix' Jira issues."
+            "You're all set! Type **start** to process pending 'To Do' Jira issues."
         )
         add_message("assistant", config_message)
         st.session_state.setup_complete = True
@@ -103,16 +103,18 @@ def handle_user_input():
             try:
                 with st.spinner("Processing pending Jira issues..."):
                     bug_fixer = BugFixerAI(repo_name=st.session_state.selected_repo)
-                    results = bug_fixer.process_pending_issues()
+                    results = bug_fixer.process_pending_issues(retry_delay=5)
                 if not results:
-                    add_message("assistant", "ℹ️ No pending 'auto-fix' Jira issues found.")
+                    add_message("assistant", "ℹ️ No pending 'To Do' Jira issues found.")
                 else:
                     lines = []
                     for item in results:
                         if item['status'] == 'success':
-                            lines.append(f"✅ {item['issue_key']}: {item['pr_url']}")
+                            lines.append(f"✅ {item['issue_key']} (`{item['file_path']}`): {item['pr_url']}")
+                        elif item['status'] == 'skipped':
+                            lines.append(f"⏭️ {item['issue_key']} (skipped): {item['reason']}")
                         else:
-                            lines.append(f"❌ {item['issue_key']}: failed")
+                            lines.append(f"❌ {item['issue_key']}: {item['reason']}")
                     add_message("assistant", "\n".join(lines))
             except Exception as e:
                 add_message("assistant", f"❌ Failed to run BugFixerAI: {str(e)}")

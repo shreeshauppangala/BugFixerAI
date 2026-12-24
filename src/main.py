@@ -40,59 +40,86 @@ class BugFixerAI:
         print("Initialization complete!")
 
     def process_issue(self, issue):
-        """Process a single Jira issue."""
+        """Process a single Jira issue automatically. Returns a result dict."""
         try:
             # Get issue details
             issue_details = self.jira.get_issue_details(issue.key)
+            issue_type = issue_details.get('type', 'Issue')
+            summary = issue_details.get('summary', '')
+            description = issue_details.get('description', '')
+            ticket_context = f"[{issue_type}] {summary}\n\n{description}".strip()
+
             file_path = issue_details.get('file_path')
+            action = 'modify'
+            decision_reason = ''
+
+            # If no file path was explicitly specified on the ticket, locate it automatically
             if not file_path:
-                raise ValueError(
-                    f"Could not determine target file path for {issue.key}. "
-                    "Add a label like 'file:src/path.py' or mention 'File: src/path.py' in the description."
+                file_tree = self.github.list_files()
+                decision = self.ai_fixer.identify_target_file(
+                    summary, description, issue_type, file_tree
                 )
+                action = decision['action']
+                file_path = decision['file_path']
+                decision_reason = decision['reason']
+
+                if action == 'skip' or not file_path:
+                    print(f"Skipping {issue.key}: {decision_reason or 'Not an actionable code change.'}")
+                    self.processed_issues.add(issue.key)
+                    return {
+                        'issue_key': issue.key,
+                        'status': 'skipped',
+                        'file_path': None,
+                        'pr_url': None,
+                        'reason': decision_reason or 'Not an actionable code change.',
+                    }
 
             current_code = self.github.get_file_content(file_path)
-            if current_code is None:
-                raise ValueError(f"Could not fetch '{file_path}' from GitHub for {issue.key}.")
+            if current_code is None and action == 'modify':
+                # File didn't exist yet; create it if AI asked to work on this path
+                action = 'create'
 
             # Analyze the issue
-            analysis = self.ai_fixer.analyze_issue(issue_details['description'])
+            analysis = self.ai_fixer.analyze_issue(ticket_context)
 
-            # Generate code fix (raw file content only)
+            # Generate code fix or new file content (raw file content only)
             code_fix = self.ai_fixer.generate_code_fix(
                 current_code,
-                issue_details['description']
+                ticket_context,
+                file_path=file_path,
             )
             if not code_fix or not code_fix.strip():
-                raise ValueError(f"AI returned empty code fix for {issue.key}.")
+                raise ValueError(f"AI returned empty code output for {issue.key}.")
 
             # Validate the solution
-            validation = self.ai_fixer.validate_solution(code_fix, issue_details['description'])
+            validation = self.ai_fixer.validate_solution(code_fix, ticket_context)
 
             # Create a new branch (or reuse if retrying)
             branch_name = f"fix/{issue.key}"
             self.github.create_branch(branch_name)
 
-            # Commit changes
+            # Commit changes (creates new file or updates existing file)
             committed = self.github.commit_changes(
                 branch_name,
                 file_path,
                 code_fix,
-                f"Fix for {issue.key}: {issue_details['summary']}"
+                f"{issue_type} {issue.key}: {summary}"
             )
             if not committed:
                 raise RuntimeError(f"Failed to commit changes for {issue.key} to branch '{branch_name}'.")
 
             # Create pull request
+            action_label = "Created" if action == 'create' else "Modified"
             pr_body = (
-                f"Fixes #{issue.key}\n\n"
-                f"### File Modified\n`{file_path}`\n\n"
-                f"### Analysis\n{analysis}\n\n"
-                f"### Validation\n{validation}\n"
+                f"Resolves #{issue.key} ({issue_type})\n\n"
+                f"### File {action_label}\n`{file_path}`\n\n"
+                + (f"### File Selection\n{decision_reason}\n\n" if decision_reason else "")
+                + f"### Analysis\n{analysis}\n\n"
+                + f"### Validation\n{validation}\n"
             )
             pr_url = self.github.create_pull_request(
                 branch_name,
-                f"Fix: {issue_details['summary']}",
+                f"[{issue_type}] {issue.key}: {summary}",
                 pr_body,
             )
             if not pr_url:
@@ -105,14 +132,26 @@ class BugFixerAI:
             self.email.send_success_notification(issue.key, pr_url)
 
             self.processed_issues.add(issue.key)
-            return pr_url
+            return {
+                'issue_key': issue.key,
+                'status': 'success',
+                'file_path': file_path,
+                'pr_url': pr_url,
+                'reason': decision_reason,
+            }
 
         except Exception as e:
             print(f"Error processing issue {issue.key}: {str(e)}")
             self.email.send_failure_notification(issue.key, str(e))
-            return None
+            return {
+                'issue_key': issue.key,
+                'status': 'failed',
+                'file_path': None,
+                'pr_url': None,
+                'reason': str(e),
+            }
 
-    def process_pending_issues(self):
+    def process_pending_issues(self, retry_delay=60):
         """Fetch and process all pending Jira issues once. Returns a list of result dicts."""
         results = []
         issues = self.jira.get_new_issues()
@@ -122,20 +161,16 @@ class BugFixerAI:
                 continue
 
             retries = 0
-            pr_url = None
+            result = None
             while retries < MAX_RETRIES:
-                pr_url = self.process_issue(issue)
-                if pr_url:
+                result = self.process_issue(issue)
+                if result['status'] in ('success', 'skipped'):
                     break
                 retries += 1
-                if retries < MAX_RETRIES:
-                    time.sleep(60)  # Wait 1 minute between retries
+                if retries < MAX_RETRIES and retry_delay > 0:
+                    time.sleep(retry_delay)
 
-            results.append({
-                'issue_key': issue.key,
-                'status': 'success' if pr_url else 'failed',
-                'pr_url': pr_url,
-            })
+            results.append(result)
 
         return results
 
