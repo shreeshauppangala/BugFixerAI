@@ -1,9 +1,9 @@
 jira==3.5.2
 PyGithub==2.1.1
 google-genai
-python-dotenv==1.0.1
-requests==2.31.0
+python-dotenv==1.2.2
+requests==2.33.0
 schedule==1.2.1
-python-jose==3.3.0
-gitpython==3.1.42
-streamlit==1.32.0
+python-jose==3.5.0
+gitpython==3.2.1
+streamlit==1.54.0
